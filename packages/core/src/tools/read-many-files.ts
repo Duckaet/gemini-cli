@@ -24,6 +24,67 @@ import {
 } from '../telemetry/metrics.js';
 
 /**
+ * Maps file extensions to appropriate language identifiers for syntax highlighting
+ */
+function getLanguageFromExtension(extension: string): string {
+  const ext = extension.toLowerCase();
+  const languageMap: Record<string, string> = {
+    '.js': 'javascript',
+    '.jsx': 'javascript',
+    '.ts': 'typescript',
+    '.tsx': 'typescript',
+    '.py': 'python',
+    '.java': 'java',
+    '.cpp': 'cpp',
+    '.c': 'c',
+    '.cs': 'csharp',
+    '.php': 'php',
+    '.rb': 'ruby',
+    '.go': 'go',
+    '.rs': 'rust',
+    '.swift': 'swift',
+    '.kt': 'kotlin',
+    '.scala': 'scala',
+    '.html': 'html',
+    '.css': 'css',
+    '.scss': 'scss',
+    '.sass': 'sass',
+    '.less': 'less',
+    '.xml': 'xml',
+    '.json': 'json',
+    '.yaml': 'yaml',
+    '.yml': 'yaml',
+    '.md': 'markdown',
+    '.sh': 'bash',
+    '.bash': 'bash',
+    '.zsh': 'bash',
+    '.fish': 'bash',
+    '.ps1': 'powershell',
+    '.sql': 'sql',
+    '.dockerfile': 'dockerfile',
+    '.r': 'r',
+    '.R': 'r',
+    '.m': 'matlab',
+    '.lua': 'lua',
+    '.pl': 'perl',
+    '.vim': 'vim',
+    '.tex': 'latex',
+    '.hs': 'haskell',
+    '.elm': 'elm',
+    '.ex': 'elixir',
+    '.exs': 'elixir',
+    '.clj': 'clojure',
+    '.dart': 'dart',
+    '.ini': 'ini',
+    '.toml': 'toml',
+    '.cfg': 'ini',
+    '.conf': 'ini',
+  };
+  
+  return languageMap[ext] || 'text';
+}
+
+/**
  * Parameters for the ReadManyFilesTool.
  */
 export interface ReadManyFilesParams {
@@ -136,8 +197,6 @@ const DEFAULT_EXCLUDES: string[] = [
   `**/${getCurrentGeminiMdFilename()}`,
 ];
 
-const DEFAULT_OUTPUT_SEPARATOR_FORMAT = '--- {filePath} ---';
-
 /**
  * Tool implementation for finding and reading multiple text files from the local filesystem
  * within a specified target directory. The content is concatenated.
@@ -228,7 +287,7 @@ This tool is useful when you need to understand or analyze a collection of files
 - Gathering context from multiple configuration files.
 - When the user asks to "read all files in X directory" or "show me the content of all Y files".
 
-Use this tool when the user's query implies needing the content of several files simultaneously for context, analysis, or summarization. For text files, it uses default UTF-8 encoding and a '--- {filePath} ---' separator between file contents. Ensure paths are relative to the target directory. Glob patterns like 'src/**/*.js' are supported. Avoid using for single files if a more specific single-file reading tool is available, unless the user specifically requests to process a list containing just one file via this tool. Other binary files (not explicitly requested as image/PDF) are generally skipped. Default excludes apply to common non-text files (except for explicitly requested images/PDFs) and large dependency directories unless 'useDefaultExcludes' is false.`,
+Use this tool when the user's query implies needing the content of several files simultaneously for context, analysis, or summarization. For text files, it uses default UTF-8 encoding and wraps each file in a code block with a clear header showing the file path, followed by an "END OF FILES" marker to clearly separate tool output from subsequent model responses. Ensure paths are relative to the target directory. Glob patterns like 'src/**/*.js' are supported. Avoid using for single files if a more specific single-file reading tool is available, unless the user specifically requests to process a list containing just one file via this tool. Other binary files (not explicitly requested as image/PDF) are generally skipped. Default excludes apply to common non-text files (except for explicitly requested images/PDFs) and large dependency directories unless 'useDefaultExcludes' is false.`,
       Icon.FileSearch,
       parameterSchema,
     );
@@ -269,7 +328,7 @@ Use this tool when the user's query implies needing the content of several files
       }
     }
 
-    return `Will attempt to read and concatenate files ${pathDesc}. ${excludeDesc}. File encoding: ${DEFAULT_ENCODING}. Separator: "${DEFAULT_OUTPUT_SEPARATOR_FORMAT.replace('{filePath}', 'path/to/file.ext')}".`;
+    return `Will attempt to read and concatenate files ${pathDesc}. ${excludeDesc}. File encoding: ${DEFAULT_ENCODING}. Format: Each file is wrapped in a code block with a clear header showing the file path, followed by an "END OF FILES" marker.`;
   }
 
   async execute(
@@ -520,16 +579,22 @@ Use this tool when the user's query implies needing the content of several files
             fileResult;
 
           if (typeof fileReadResult.llmContent === 'string') {
-            const separator = DEFAULT_OUTPUT_SEPARATOR_FORMAT.replace(
-              '{filePath}',
-              filePath,
-            );
+            // Get the file extension to determine the language for syntax highlighting
+            const fileExtension = path.extname(filePath);
+            const language = getLanguageFromExtension(fileExtension);
+            
+            // Create a header with the file path
+            const header = `## File: ${filePath}`;
+            
             let fileContentForLlm = '';
             if (fileReadResult.isTruncated) {
               fileContentForLlm += `[WARNING: This file was truncated. To view the full content, use the 'read_file' tool on this specific file.]\n\n`;
             }
             fileContentForLlm += fileReadResult.llmContent;
-            contentParts.push(`${separator}\n\n${fileContentForLlm}\n\n`);
+            
+            // Wrap content in a code block with proper language detection
+            const wrappedContent = `${header}\n\n\`\`\`${language}\n${fileContentForLlm}\n\`\`\`\n\n`;
+            contentParts.push(wrappedContent);
           } else {
             // This is a Part for image/pdf, which we don't add the separator to.
             contentParts.push(fileReadResult.llmContent);
@@ -604,7 +669,11 @@ Use this tool when the user's query implies needing the content of several files
       contentParts.push(
         'No files matching the criteria were found or all were skipped.',
       );
+    } else {
+      // Add END OF FILES sentinel to clearly mark the end of file contents
+      contentParts.push('\n---\n**END OF FILES**\n---\n');
     }
+    
     return {
       llmContent: contentParts,
       returnDisplay: displayMessage.trim(),
